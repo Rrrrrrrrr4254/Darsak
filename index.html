@@ -1,0 +1,2110 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>منصة درسك التعليمية</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    
+    <!-- ربط مكتبات Firebase (SDK v9 Modular) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, getDocs, query, where, deleteDoc, doc, updateDoc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+
+        // إعدادات اتصال مشروع Firebase الخاص بك
+        const firebaseConfig = {
+          apiKey: "AIzaSyBwN22z6Y-ohf0p_hvjb4SmSs4igcMSVOg",
+          authDomain: "studio-3534598001-363ed.firebaseapp.com",
+          projectId: "studio-3534598001-363ed",
+          storageBucket: "studio-3534598001-363ed.appspot.com",
+          messagingSenderId: "382947192847",
+          appId: "1:382947192847:web:363ed"
+        };
+
+        // تهيئة Firebase و Firestore
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        // ربط الدوال بالنافذة العامة لكي تعمل مع أحداث HTML
+        window.handleSignup = async function(e) {
+            e.preventDefault();
+            const name = document.getElementById('signup-name').value.trim();
+            const phone = document.getElementById('signup-phone').value.trim();
+            const password = document.getElementById('signup-password').value.trim();
+            const stage = document.getElementById('signup-stage').value;
+            const grade = document.getElementById('signup-grade').value;
+
+            if (!name || !phone || !password || !stage || !grade) {
+                alert('يرجى استكمال جميع بيانات الحساب المطلوبة.');
+                return;
+            }
+
+            try {
+                // التحقق مما إذا كان رقم الهاتف مسجلاً مسبقاً في قاعدة البيانات
+                const q = query(collection(db, "users"), where("phone", "==", phone));
+                const querySnapshot = await getDocs(q);
+                
+                if (!querySnapshot.empty) {
+                    alert('رقم الهاتف هذا مسجل مسبقاً! يرجى تسجيل الدخول.');
+                    switchAuthTab('login');
+                    return;
+                }
+
+                // إضافة المستخدم الجديد مع إنشاء هيكل صلاحيات الشهور (افتراضياً مغلقة)
+                await addDoc(collection(db, "users"), {
+                    name,
+                    phone,
+                    password,
+                    stage,
+                    grade,
+                    role: 'student',
+                    months_access: {
+                        "شهر 8": false,
+                        "شهر 9": false,
+                        "شهر 10": false,
+                        "شهر 11": false,
+                        "شهر 12": false,
+                        "شهر 1": false,
+                        "شهر 2": false,
+                        "شهر 3": false,
+                        "شهر 4": false,
+                        "شهر 5": false
+                    },
+                    createdAt: new Date().toISOString()
+                });
+
+                alert('تم إنشاء الحساب بنجاح في قاعدة البيانات! يمكنك الآن تسجيل الدخول.');
+                switchAuthTab('login');
+            } catch (error) {
+                console.error("خطأ في إنشاء الحساب: ", error);
+                alert('حدث خطأ أثناء الاتصال بقاعدة البيانات. يجدر المحاولة لاحقاً.');
+            }
+        };
+
+        window.handleLogin = async function(e) {
+            e.preventDefault();
+            const phone = document.getElementById('login-phone').value.trim();
+            const password = document.getElementById('login-password').value.trim();
+
+            if(!phone || !password) {
+                alert('يرجى إدخال رقم الهاتف وكلمة المرور.');
+                return;
+            }
+
+            try {
+                // البحث عن المستخدم برقم الهاتف في قاعدة البيانات
+                const q = query(collection(db, "users"), where("phone", "==", phone));
+                const querySnapshot = await getDocs(q);
+
+                if (querySnapshot.empty) {
+                    alert('رقم الهاتف غير مسجل لدينا! يرجى إنشاء حساب جديد.');
+                    switchAuthTab('signup');
+                    return;
+                }
+
+                let userData = null;
+                let userDocId = null;
+                querySnapshot.forEach((docSnapshot) => {
+                    userDocId = docSnapshot.id;
+                    userData = { id: docSnapshot.id, ...docSnapshot.data() };
+                });
+
+                // التحقق من كلمة المرور
+                if (userData.password === password) {
+                    document.getElementById('auth-page').style.display = 'none';
+                    alert('مرحباً بك مجدداً يا ' + userData.name);
+                    localStorage.setItem('current_logged_user', JSON.stringify(userData));
+
+                    // التحقق مما إذا كان المستخدم أدمن
+                    if (userData.role === 'admin' || phone === '01550879458' || phone === '01000000000') {
+                        document.getElementById('admin-floating-btn').style.display = 'flex';
+                    }
+
+                    // التحقق من صلاحيات الشهور المفتوحة لهذا الطالب
+                    checkStudentMonthsAccess(userData);
+                } else {
+                    alert('خطأ: كلمة المرور غير صحيحة.');
+                }
+            } catch (error) {
+                console.error("خطأ في تسجيل الدخول: ", error);
+                alert('حدث خطأ أثناء الاتصال بقاعدة البيانات.');
+            }
+        };
+
+        // دالة التحقق من صلاحيات الشهور المفتوحة لكل طالب عند الدخول
+        window.checkStudentMonthsAccess = async function(currentUser) {
+            if (!currentUser || !currentUser.phone) return;
+            try {
+                // جلب أحدث بيانات المستخدم من قاعدة البيانات للتأكد من حالة الفتح
+                const q = query(collection(db, "users"), where("phone", "==", currentUser.phone));
+                const snap = await getDocs(q);
+                let accessData = {};
+                let studentName = currentUser.name || "طالب";
+                let studentPhone = currentUser.phone || "";
+                
+                snap.forEach(docSnap => {
+                    const data = docSnap.data();
+                    accessData = data.months_access || {};
+                    if(data.name) studentName = data.name;
+                    if(data.phone) studentPhone = data.phone;
+                });
+
+                // تطبيق حالة القفل أو الفتح على الكروت المعروضة
+                document.querySelectorAll('#months-container .month-card').forEach(card => {
+                    const monthName = card.querySelector('.month-title').innerText.trim();
+                    const isUnlocked = accessData[monthName] === true;
+                    
+                    let overlay = card.querySelector('.lock-overlay');
+                    if (!overlay) {
+                        overlay = document.createElement('div');
+                        overlay.className = 'lock-overlay';
+                        card.appendChild(overlay);
+                    }
+
+                    if (isUnlocked) {
+                        overlay.style.display = 'none';
+                        card.classList.remove('locked-card');
+                    } else {
+                        overlay.style.display = 'flex';
+                        card.classList.add('locked-card');
+                        
+                        // رسالة الواتساب التلقائية متضمنة اسم الطالب ورقم هاتفه المسجل بالمنصة
+                        const whatsappMsg = `أرغب في الاشتراك في ${monthName} - اسمي: ${studentName} - رقمي: ${studentPhone} مسجل بالمنصة`;
+                        
+                        overlay.innerHTML = `
+                            <span class="lock-text">هذا الشهر مغلق</span>
+                            <a href="https://wa.me/201550879458?text=${encodeURIComponent(whatsappMsg)}" class="subscribe-whatsapp-btn" target="_blank" onclick="event.stopPropagation();">
+                                اشترك الآن <i class="fa-brands fa-whatsapp"></i>
+                            </a>
+                        `;
+                    }
+                });
+            } catch (err) {
+                console.error("خطأ في التحقق من صلاحيات الشهور:", err);
+            }
+        };
+
+        // جلب محتوى الحصص والروابط ديناميكياً من قاعدة البيانات مع الفلترة حسب المرحلة والصف الخاصين بالمستخدم (بدون فيديوهات افتراضية)
+        window.fetchLessonsFromDB = async function(monthName) {
+            try {
+                const savedUserStr = localStorage.getItem('current_logged_user');
+                let userStage = "";
+                let userGrade = "";
+                if (savedUserStr) {
+                    try {
+                        const parsedUser = JSON.parse(savedUserStr);
+                        userStage = parsedUser.stage || "";
+                        userGrade = parsedUser.grade || "";
+                    } catch(e) {}
+                }
+
+                // الاستعلام من قاعدة البيانات وتضمين فلاتر المرحلة والصف إذا وجدتا
+                let q = query(collection(db, "lessons"), where("month", "==", monthName));
+                const querySnapshot = await getDocs(q);
+                const container = document.getElementById('lessons-grid-container');
+                container.innerHTML = '';
+
+                let matchedDocs = [];
+                querySnapshot.forEach((docSnap) => {
+                    const data = docSnap.data();
+                    // تصفية الحصص حسب المرحلة والصف إذا كانا محددين في الكارت/الحصة والمستخدم
+                    const matchStage = !data.stage || data.stage === "" || data.stage === userStage;
+                    const matchGrade = !data.grade || data.grade === "" || data.grade === userGrade;
+
+                    if (matchStage && matchGrade) {
+                        matchedDocs.push({ id: docSnap.id, ...data });
+                    }
+                });
+
+                if (matchedDocs.length === 0) {
+                    container.innerHTML = `
+                        <div style="grid-column: span 2; text-align:center; padding:40px; color:var(--text-muted); font-weight:700; background:var(--bg-card); border-radius:var(--radius-md); border:1px dashed var(--border-color);">
+                            لا توجد حصص مضافة لهذا الشهر حالياً. يرجى الانتظار حتى يقوم المعلم بإضافة الحصص عبر لوحة التحكم.
+                        </div>
+                    `;
+                    return;
+                }
+
+                matchedDocs.forEach((data) => {
+                    container.innerHTML += `
+                        <div class="month-card lesson-item" style="display: flex;" onclick="openLessonDetail('${data.month}', '${data.title}', '${data.youtubeUrl || ''}', '${data.pdfUrl || ''}', '${data.quizUrl || ''}')">
+                            <div class="month-img" style="background: linear-gradient(135deg, #2563eb, #06b6d4);"></div>
+                            <div class="month-title">${data.title}</div>
+                        </div>`;
+                });
+            } catch (e) {
+                console.log("خطأ في جلب الحصص", e);
+            }
+        };
+
+        // وظائف لوحة التحكم الإدارية
+        window.openAdminDashboard = async function() {
+            document.getElementById('admin-dashboard-modal').style.display = 'flex';
+            loadAdminData();
+        };
+
+        window.closeAdminDashboard = function() {
+            document.getElementById('admin-dashboard-modal').style.display = 'none';
+        };
+
+        window.switchAdminTab = function(tabName) {
+            document.querySelectorAll('.admin-tab-content').forEach(el => el.style.display = 'none');
+            document.getElementById('admin-' + tabName).style.display = 'block';
+        };
+
+        async function loadAdminData() {
+            // تحميل قائمة الطلاب وإدارتها
+            try {
+                const usersSnap = await getDocs(collection(db, "users"));
+                const usersTable = document.getElementById('admin-users-table');
+                usersTable.innerHTML = '';
+                usersSnap.forEach(docSnap => {
+                    const u = docSnap.data();
+                    const uId = docSnap.id;
+                    usersTable.innerHTML += `
+                        <tr>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">${u.name || ''}</td>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">${u.phone || ''}</td>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">${u.grade || u.stage || ''}</td>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">
+                                <button onclick="openStudentAccessModal('${uId}', '${u.name}')" style="background:#2563eb; color:white; padding:5px 10px; border-radius:5px; font-size:12px; margin-left: 5px;">تحكم الشهور</button>
+                                <button onclick="deleteUser('${uId}')" style="background:#ef4444; color:white; padding:5px 10px; border-radius:5px; font-size:12px;">حذف</button>
+                            </td>
+                        </tr>`;
+                });
+            } catch(err) { console.error(err); }
+
+            // تحميل قائمة الحصص المسجلة في لوحة التحكم
+            try {
+                const lessonsSnap = await getDocs(collection(db, "lessons"));
+                const lessonsTable = document.getElementById('admin-lessons-table');
+                lessonsTable.innerHTML = '';
+                lessonsSnap.forEach(docSnap => {
+                    const l = docSnap.data();
+                    lessonsTable.innerHTML += `
+                        <tr>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">${l.month || ''}</td>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">${l.title || ''}</td>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">${l.stage || 'الكل'} / ${l.grade || 'الكل'}</td>
+                            <td style="padding:10px; border-bottom:1px solid var(--border-color);">
+                                <button onclick="deleteLessonDB('${docSnap.id}')" style="background:#ef4444; color:white; padding:5px 10px; border-radius:5px; font-size:12px;">حذف</button>
+                            </td>
+                        </tr>`;
+                });
+            } catch(err) { console.error(err); }
+        }
+
+        // فتح نافذة إدارة شهور طالب معين للأدمن
+        window.openStudentAccessModal = async function(studentId, studentName) {
+            let modal = document.getElementById('admin-student-access-modal');
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = 'admin-student-access-modal';
+                modal.style.cssText = "position:fixed; top:0; left:0; width:100%; height:100vh; background:rgba(0,0,0,0.8); z-index:5000; display:flex; justify-content:center; align-items:center; padding:20px;";
+                document.body.appendChild(modal);
+            }
+
+            modal.style.display = 'flex';
+            modal.innerHTML = `
+                <div style="background:var(--bg-card); border:1px solid var(--border-color); border-radius:12px; padding:20px; width:100%; max-width:450px; max-height:85vh; overflow-y:auto;">
+                    <h3 style="margin-bottom:15px; font-size:16px; color:var(--primary-glow);">التحكم في شهور الطالب: ${studentName}</h3>
+                    <div id="student-months-checkboxes" style="display:flex; flex-direction:column; gap:10px; margin-bottom:15px;">
+                        جاري التحميل...
+                    </div>
+                    <div style="display:flex; gap:10px; justify-content:flex-end;">
+                        <button onclick="document.getElementById('admin-student-access-modal').style.display='none'" style="background:#64748b; color:white; padding:8px 15px; border-radius:6px;">إغلاق</button>
+                    </div>
+                </div>
+            `;
+
+            try {
+                const docRef = doc(db, "users", studentId);
+                const docSnap = await getDoc(docRef);
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    const access = data.months_access || {};
+                    const monthsList = ["شهر 8", "شهر 9", "شهر 10", "شهر 11", "شهر 12", "شهر 1", "شهر 2", "شهر 3", "شهر 4", "شهر 5"];
+                    
+                    let html = '';
+                    monthsList.forEach(m => {
+                        const isChecked = access[m] === true ? 'checked' : '';
+                        html += `
+                            <label style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-body); padding:10px; border-radius:8px; border:1px solid var(--border-color); cursor:pointer;">
+                                <span>${m}</span>
+                                <input type="checkbox" ${isChecked} onchange="updateMonthAccessForStudent('${studentId}', '${m}', this.checked)" style="width:18px; height:18px; accent-color:var(--primary);">
+                            </label>
+                        `;
+                    });
+                    document.getElementById('student-months-checkboxes').innerHTML = html;
+                }
+            } catch (err) {
+                console.error(err);
+            }
+        };
+
+        // تحديث حالة الشهر (فتح/قفل) للطالب في قاعدة البيانات بواسطة الأدمن
+        window.updateMonthAccessForStudent = async function(studentId, monthName, status) {
+            try {
+                const docRef = doc(db, "users", studentId);
+                await updateDoc(docRef, {
+                    [`months_access.${monthName}`]: status
+                });
+                alert(`تم تحديث حالة ${monthName} بنجاح للطالب!`);
+            } catch (err) {
+                console.error("خطأ في تحديث حالة الشهر:", err);
+                alert("حدث خطأ أثناء التحديث.");
+            }
+        };
+
+        window.handleAddLessonDB = async function(e) {
+            e.preventDefault();
+            const month = document.getElementById('admin-lesson-month').value;
+            const title = document.getElementById('admin-lesson-title').value.trim();
+            const stage = document.getElementById('admin-lesson-stage').value;
+            const grade = document.getElementById('admin-lesson-grade').value;
+            const youtubeUrl = document.getElementById('admin-lesson-youtube').value.trim();
+            const pdfUrl = document.getElementById('admin-lesson-pdf').value.trim();
+            const quizUrl = document.getElementById('admin-lesson-quiz').value.trim();
+
+            if (!month || !title) {
+                alert('يرجى اختيار الشهر وتحديد عنوان الحصة.');
+                return;
+            }
+
+            try {
+                await addDoc(collection(db, "lessons"), {
+                    month,
+                    title,
+                    stage,
+                    grade,
+                    youtubeUrl,
+                    pdfUrl,
+                    quizUrl,
+                    createdAt: new Date().toISOString()
+                });
+                alert('تم إضافة الحصة بنجاح!');
+                document.getElementById('admin-lesson-form').reset();
+                loadAdminData();
+            } catch (error) {
+                console.error("خطأ في إضافة الحصة: ", error);
+                alert('حدث خطأ أثناء حفظ الحصة.');
+            }
+        };
+
+        window.deleteUser = async function(id) {
+            if(confirm('هل أنت متأكد من حذف هذا المستخدم؟')) {
+                await deleteDoc(doc(db, "users", id));
+                loadAdminData();
+            }
+        };
+
+        window.deleteLessonDB = async function(id) {
+            if(confirm('هل أنت متأكد من حذف هذه الحصة؟')) {
+                await deleteDoc(doc(db, "lessons", id));
+                loadAdminData();
+            }
+        };
+    </script>
+
+    <style>
+        :root {
+            --bg-body: #f1f5f9;
+            --bg-card: #ffffff;
+            --bg-overlay: rgba(255, 255, 255, 0.98);
+            --text-main: #0f172a;
+            --text-muted: #64748b;
+            --primary: #2563eb;
+            --primary-glow: #3b82f6;
+            --accent-cyan: #06b6d4;
+            --accent-orange: #f59e0b;
+            --gradient-main: linear-gradient(135deg, #2563eb, #06b6d4);
+            --gradient-btn: linear-gradient(135deg, #f59e0b, #d97706);
+            --border-color: #cbd5e1;
+            --radius-lg: 16px;
+            --radius-md: 10px;
+        }
+
+        body.dark-mode {
+            --bg-body: #060913;
+            --bg-card: #0f172a;
+            --bg-overlay: rgba(6, 9, 19, 0.98);
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --border-color: #1e293b;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Cairo', sans-serif;
+            scroll-behavior: smooth;
+        }
+
+        body {
+            background-color: var(--bg-body);
+            color: var(--text-main);
+            padding-bottom: 90px;
+            transition: background-color 0.3s, color 0.3s;
+        }
+
+        a {
+            text-decoration: none;
+            color: inherit;
+        }
+
+        button {
+            cursor: pointer;
+            outline: none;
+            border: none;
+            background: none;
+            font-family: inherit;
+            color: inherit;
+        }
+
+        .gradient-border {
+            background: linear-gradient(var(--bg-body), var(--bg-body)) padding-box,
+                        var(--gradient-main) border-box;
+            border: 2px solid transparent;
+        }
+
+        /* نافذة تسجيل الدخول وإنشاء الحساب */
+        #auth-page {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100vh;
+            background: var(--bg-body);
+            z-index: 3000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            overflow-y: auto;
+        }
+
+        .auth-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            width: 100%;
+            max-width: 420px;
+            padding: 30px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.1);
+            margin: auto;
+        }
+
+        .auth-header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .auth-header h2 {
+            font-size: 24px;
+            font-weight: 900;
+            margin-bottom: 5px;
+            background: var(--gradient-main);
+            -webkit-background-clip: text;
+            color: transparent;
+        }
+
+        .auth-header p {
+            color: var(--text-muted);
+            font-size: 13px;
+        }
+
+        .auth-form {
+            display: none;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .auth-form.active {
+            display: flex;
+        }
+
+        .auth-form .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .auth-form .form-group label {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-muted);
+        }
+
+        .auth-form .form-group input,
+        .auth-form .form-group select {
+            padding: 12px 15px;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border-color);
+            background: var(--bg-body);
+            color: var(--text-main);
+            font-size: 14px;
+            font-family: inherit;
+        }
+
+        .auth-form .form-group input:focus,
+        .auth-form .form-group select:focus {
+            border-color: var(--primary-glow);
+            outline: none;
+        }
+
+        .auth-btn {
+            background: var(--gradient-main);
+            color: white;
+            padding: 12px;
+            border-radius: var(--radius-md);
+            font-weight: 800;
+            font-size: 15px;
+            margin-top: 5px;
+            box-shadow: 0 4px 15px rgba(37, 99, 235, 0.3);
+            transition: 0.2s;
+            text-align: center;
+        }
+
+        .auth-btn:hover {
+            opacity: 0.9;
+        }
+
+        .auth-switch-text {
+            text-align: center;
+            margin-top: 18px;
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .auth-switch-text span {
+            color: var(--primary-glow);
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .logout-btn {
+            background: rgba(239, 68, 68, 0.1);
+            color: #ef4444;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-weight: 700;
+            font-size: 13px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: 0.2s;
+        }
+
+        .logout-btn:hover {
+            background: rgba(239, 68, 68, 0.2);
+        }
+
+        /* الشريط العلوي */
+        header {
+            position: sticky;
+            top: 0;
+            z-index: 1000;
+            background-color: var(--bg-body);
+            backdrop-filter: blur(12px);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px 20px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .logo {
+            font-size: 22px;
+            font-weight: 900;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+        }
+
+        .logo i {
+            background: var(--gradient-main);
+            -webkit-background-clip: text;
+            color: transparent;
+        }
+
+        /* زر لوحة التحكم العائم للأدمن */
+        #admin-floating-btn {
+            position: fixed;
+            bottom: 85px;
+            left: 20px;
+            background: var(--gradient-btn);
+            color: white;
+            padding: 10px 18px;
+            border-radius: 30px;
+            font-weight: 800;
+            font-size: 14px;
+            display: none;
+            align-items: center;
+            gap: 8px;
+            z-index: 2500;
+            box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);
+            cursor: pointer;
+        }
+
+        /* نافذة لوحة التحكم */
+        #admin-dashboard-modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.6);
+            z-index: 4000;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .admin-modal-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            width: 100%;
+            max-width: 900px;
+            max-height: 90vh;
+            overflow-y: auto;
+            padding: 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .admin-nav-tabs {
+            display: flex;
+            gap: 10px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 15px;
+        }
+
+        .admin-tab-btn {
+            padding: 8px 16px;
+            background: var(--bg-body);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        .admin-tab-btn:hover, .admin-tab-btn.active {
+            background: var(--primary);
+            color: white;
+            border-color: var(--primary);
+        }
+
+        /* القائمة المنسدلة للترم */
+        .term-selector {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 600;
+            font-size: 14px;
+            position: relative;
+        }
+
+        .term-selector span {
+            color: var(--text-muted);
+        }
+
+        .term-dropdown-btn {
+            color: var(--primary-glow);
+            font-weight: 800;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 12px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            transition: 0.2s;
+            white-space: nowrap;
+        }
+
+        .term-dropdown-btn:hover {
+            border-color: var(--primary-glow);
+        }
+
+        .term-dropdown-menu {
+            position: absolute;
+            top: 120%;
+            right: 0;
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            box-shadow: 0 8px 20px rgba(0,0,0,0.1);
+            display: none;
+            z-index: 1100;
+            min-width: 140px;
+            overflow: hidden;
+        }
+
+        .term-dropdown-menu.active {
+            display: block;
+        }
+
+        .term-dropdown-item {
+            padding: 12px 15px;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.2s;
+            text-align: right;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .term-dropdown-item:last-child {
+            border-bottom: none;
+        }
+
+        .term-dropdown-item:hover {
+            background: var(--border-color);
+            color: var(--primary-glow);
+        }
+
+        .menu-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 20px;
+            flex-shrink: 0;
+        }
+
+        /* القائمة الجانبية */
+        .sidebar-overlay {
+            position: fixed;
+            top: 0;
+            right: -100%;
+            width: 100%;
+            height: 100vh;
+            background: var(--bg-overlay);
+            z-index: 2000;
+            transition: right 0.3s ease;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            backdrop-filter: blur(15px);
+        }
+
+        .sidebar-overlay.active {
+            right: 0;
+        }
+
+        .close-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            font-size: 20px;
+            align-self: flex-start;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .search-bar {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 30px;
+        }
+
+        .search-bar input {
+            flex: 1;
+            padding: 12px 15px;
+            border-radius: 25px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-card);
+            color: var(--text-main);
+        }
+
+        .search-bar button {
+            padding: 0 25px;
+            border-radius: 25px;
+            background: var(--gradient-main);
+            color: white;
+            font-weight: 700;
+        }
+
+        .nav-links {
+            list-style: none;
+            flex: 1;
+        }
+
+        .nav-links li {
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .nav-links a {
+            display: block;
+            padding: 15px 0;
+            font-size: 18px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+
+        .nav-links a:hover {
+            color: var(--primary-glow);
+        }
+
+        .sidebar-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-top: 20px;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .toggle-switch {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text-muted);
+            background: var(--bg-card);
+            padding: 8px 15px;
+            border-radius: 20px;
+            cursor: pointer;
+            border: 1px solid var(--border-color);
+        }
+
+        /* البانر المتحرك */
+        .banner-slider {
+            position: relative;
+            width: 100%;
+            margin: 0;
+            border-radius: 0;
+            overflow: hidden;
+            border-bottom: 1px solid var(--border-color);
+            background: var(--bg-card);
+            aspect-ratio: 4 / 5;
+            max-height: 650px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+        }
+
+        .slider-wrapper {
+            display: flex;
+            transition: transform 0.5s ease-in-out;
+            direction: ltr;
+            height: 100%; 
+        }
+
+        .slide {
+            min-width: 100%;
+            height: 100%; 
+            padding: 40px 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center; 
+            justify-content: center;
+            gap: 20px;
+            text-align: center;
+            background-size: cover;
+            background-position: center;
+            position: relative;
+            direction: rtl;
+        }
+
+        .slide.hero-slide::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.88) 100%);
+            z-index: 1;
+        }
+
+        .slide-content {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            gap: 15px;
+        }
+
+        .slide-content h1 {
+            font-size: 28px;
+            font-weight: 900;
+            line-height: 1.4;
+            color: #0f172a;
+            text-shadow: 0 2px 10px rgba(0,0,0,0.05);
+        }
+
+        .slide-content p {
+            font-size: 15px;
+            color: var(--text-muted);
+            line-height: 1.6;
+            max-width: 90%;
+        }
+
+        .features-grid {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            z-index: 2;
+            position: relative;
+            margin-top: 5px;
+        }
+
+        .feature-box {
+            border: 1px solid var(--border-color);
+            padding: 8px 16px; 
+            border-radius: 20px;
+            font-size: 13px; 
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(5px);
+        }
+
+        .cta-btn {
+            background: var(--gradient-btn);
+            color: white;
+            padding: 14px 40px; 
+            border-radius: 30px;
+            font-size: 16px; 
+            font-weight: 800;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            box-shadow: 0 4px 20px rgba(245, 158, 11, 0.4);
+            z-index: 2;
+            position: relative;
+            margin-top: 10px;
+        }
+
+        .slider-btn {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(255, 255, 255, 0.7);
+            color: #0f172a;
+            border: 1px solid var(--border-color);
+            width: 40px; 
+            height: 40px; 
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            z-index: 10;
+            transition: 0.3s;
+        }
+
+        .slider-btn:hover {
+            background: var(--primary);
+            color: white;
+        }
+
+        .prev-btn { right: 15px; } 
+        .next-btn { left: 15px; } 
+
+        .slider-dots {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 6px;
+            z-index: 10;
+        }
+
+        .dot {
+            width: 8px; 
+            height: 8px; 
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 50%;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        .dot.active {
+            background: var(--primary-glow);
+            width: 22px; 
+            border-radius: 10px;
+        }
+
+        /* أقسام الشهور */
+        .section {
+            margin: 30px 0;
+            padding: 0 20px;
+            scroll-margin-top: 90px;
+        }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .section-title {
+            font-size: 20px;
+            font-weight: 800;
+        }
+
+        .more-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 6px 22px;
+            font-size: 14px; 
+            font-weight: 700; 
+            border-radius: 50px; 
+            border: 2px solid transparent; 
+            background: linear-gradient(var(--bg-body), var(--bg-body)) padding-box,
+                        var(--gradient-main) border-box; 
+            color: var(--text-main); 
+            transition: all 0.3s ease;
+        }
+
+        .more-btn:hover {
+            opacity: 0.9;
+        }
+
+        .no-term-msg {
+            text-align: center;
+            padding: 40px 20px;
+            background: var(--bg-card);
+            border: 1px dashed var(--border-color);
+            border-radius: var(--radius-md);
+            color: var(--text-muted);
+            font-weight: 700;
+            font-size: 15px;
+        }
+
+        .scroll-container {
+            display: flex;
+            gap: 15px;
+            overflow-x: auto;
+            padding-bottom: 10px;
+            scroll-snap-type: x mandatory;
+        }
+
+        .scroll-container::-webkit-scrollbar {
+            display: none;
+        }
+
+        .month-card {
+            min-width: 140px;
+            background: var(--bg-card);
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            scroll-snap-align: start;
+            flex-shrink: 0;
+            border: 1px solid var(--border-color);
+            transition: transform 0.2s, border-color 0.2s;
+            display: none;
+            cursor: pointer;
+            position: relative;
+        }
+
+        .month-card:hover {
+            border-color: var(--primary-glow);
+            transform: translateY(-3px);
+        }
+
+        .month-img {
+            width: 100%;
+            height: 160px;
+            background-color: var(--border-color);
+            background-size: cover;
+            background-position: center;
+        }
+
+        .month-title {
+            padding: 12px;
+            text-align: center;
+            font-weight: 800;
+            font-size: 15px;
+        }
+
+        /* تصميم طبقة قفل الشهر وزر الواتساب */
+        .lock-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(241, 245, 249, 0.92);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+            padding: 10px;
+            z-index: 10;
+            text-align: center;
+        }
+
+        .lock-text {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-muted);
+        }
+
+        .subscribe-whatsapp-btn {
+            background: #25d366;
+            color: white;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 800;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            box-shadow: 0 3px 10px rgba(37, 211, 102, 0.3);
+            transition: 0.2s;
+        }
+
+        .subscribe-whatsapp-btn:hover {
+            opacity: 0.9;
+        }
+
+        /* صفحة الحصص وصفحة تفاصيل الحصة */
+        #lessons-page, #lesson-detail-page {
+            display: none;
+            padding: 20px;
+        }
+
+        .lessons-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr); 
+            gap: 12px; 
+            margin-top: 20px;
+        }
+
+        .lessons-grid .month-card {
+            min-width: unset;
+            width: 100%;
+            height: 210px; 
+            border-radius: 20px; 
+            display: flex !important; 
+            flex-direction: column;
+        }
+
+        .lessons-grid .month-img {
+            flex: 1; 
+            height: auto; 
+        }
+        
+        .lessons-grid .month-title {
+             padding: 10px; 
+             font-size: 14px; 
+        }
+
+        .lesson-container {
+            max-width: 800px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .video-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            padding: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.05);
+        }
+
+        .video-frame-wrapper {
+            position: relative;
+            width: 100%;
+            padding-top: 56.25%; 
+            background: #000;
+            border-radius: var(--radius-md);
+            overflow: hidden;
+        }
+
+        .video-frame-wrapper iframe,
+        .video-placeholder-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        .video-placeholder-overlay {
+            display: grid;
+            place-content: center;
+            justify-items: center;
+            background: rgba(241, 245, 249, 0.85);
+            gap: 10px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        .video-placeholder-overlay:hover {
+            background: rgba(241, 245, 249, 0.7);
+        }
+
+        .play-icon-btn {
+            width: 65px;
+            height: 65px;
+            background: var(--gradient-btn);
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 24px;
+            color: white;
+            box-shadow: 0 4px 20px rgba(245, 158, 11, 0.4);
+            transition: transform 0.2s;
+        }
+
+        .video-placeholder-overlay:hover .play-icon-btn {
+            transform: scale(1.1);
+        }
+
+        .resource-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 15px;
+            transition: border-color 0.2s;
+        }
+
+        .resource-card:hover {
+            border-color: var(--primary-glow);
+        }
+
+        .resource-info {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            flex: 1;
+            min-width: 220px;
+        }
+
+        .resource-icon {
+            width: 50px;
+            height: 50px;
+            border-radius: var(--radius-md);
+            background: rgba(37, 99, 235, 0.1);
+            color: var(--primary-glow);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 22px;
+            flex-shrink: 0;
+        }
+
+        .resource-title h3 {
+            font-size: 16px;
+            font-weight: 800;
+            margin-bottom: 4px;
+        }
+
+        .resource-title p {
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .action-link-btn {
+            background: var(--gradient-main);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            white-space: nowrap;
+        }
+
+        /* التذييل */
+        footer {
+            background: var(--bg-card);
+            padding: 40px 20px 100px;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .footer-logo {
+            text-align: center;
+            font-size: 28px;
+            font-weight: 900;
+            margin-bottom: 15px;
+        }
+
+        .footer-desc {
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 14px;
+            margin-bottom: 30px;
+            line-height: 1.6;
+        }
+
+        .footer-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .footer-col h4 {
+            margin-bottom: 15px;
+            font-size: 16px;
+            font-weight: 800;
+        }
+
+        .footer-links {
+            list-style: none;
+        }
+
+        .footer-links li {
+            margin-bottom: 10px;
+        }
+
+        .footer-links a {
+            color: var(--text-muted);
+            font-size: 14px;
+            transition: color 0.2s;
+        }
+
+        .footer-links a:hover {
+            color: var(--primary-glow);
+        }
+
+        .store-buttons {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .store-btn {
+            background: var(--bg-body);
+            border: 1px solid var(--border-color);
+            padding: 10px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .copyright {
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 13px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border-color);
+        }
+
+        /* شريط التطبيق العائم */
+        .app-banner {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background: var(--bg-card);
+            border-top: 1px solid var(--border-color);
+            padding: 12px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 999;
+            box-shadow: 0 -5px 20px rgba(0,0,0,0.05);
+        }
+
+        .banner-text {
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.5;
+            flex: 1;
+        }
+
+        .banner-stores {
+            display: flex;
+            gap: 8px;
+        }
+
+        .banner-stores .store-btn {
+            padding: 6px 10px;
+            border-radius: 6px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- زر لوحة التحكم العائم (يظهر للأدمن فقط عند تسجيل الدخول) -->
+    <div id="admin-floating-btn" onclick="openAdminDashboard()">
+        <i class="fa-solid fa-gauge-high"></i> لوحة التحكم
+    </div>
+
+    <!-- نافذة لوحة التحكم الإدارية -->
+    <div id="admin-dashboard-modal">
+        <div class="admin-modal-card">
+            <div class="section-header" style="margin-bottom: 0;">
+                <h2>لوحة تحكم منصة درسك</h2>
+                <button onclick="closeAdminDashboard()" style="background:#ef4444; color:white; padding:6px 12px; border-radius:8px; font-weight:700;">إغلاق</button>
+            </div>
+
+            <div class="admin-nav-tabs">
+                <button class="admin-tab-btn active" onclick="switchAdminTab('lessons-mgmt')">إدارة الحصص والروابط</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('users-mgmt')">إدارة الطلاب المسجلين</button>
+            </div>
+
+            <!-- تبويب إدارة الحصص -->
+            <div id="admin-lessons-mgmt" class="admin-tab-content">
+                <form id="admin-lesson-form" onsubmit="handleAddLessonDB(event)" style="display: flex; flex-direction: column; gap: 12px; background: var(--bg-body); padding: 15px; border-radius: 10px; border: 1px solid var(--border-color);">
+                    <h3 style="font-size: 16px; font-weight: 800; color: var(--primary-glow);">إضافة حصة جديدة أو تحديث محتوى</h3>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <div style="flex: 1; min-width: 200px;">
+                            <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">الشهر:</label>
+                            <select id="admin-lesson-month" required style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                                <option value="" disabled selected>اختر الشهر</option>
+                                <option value="شهر 8">شهر 8</option>
+                                <option value="شهر 9">شهر 9</option>
+                                <option value="شهر 10">شهر 10</option>
+                                <option value="شهر 11">شهر 11</option>
+                                <option value="شهر 12">شهر 1</option>
+                                <option value="شهر 1">شهر 1 (الترم الثاني)</option>
+                                <option value="شهر 2">شهر 2</option>
+                                <option value="شهر 3">شهر 3</option>
+                                <option value="شهر 4">شهر 4</option>
+                                <option value="شهر 5">شهر 5</option>
+                            </select>
+                        </div>
+                        <div style="flex: 1; min-width: 200px;">
+                            <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">عنوان الحصة:</label>
+                            <input type="text" id="admin-lesson-title" required placeholder="مثال: الحصة الأولى" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <div style="flex: 1; min-width: 200px;">
+                            <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">المرحلة المخصصة:</label>
+                            <select id="admin-lesson-stage" onchange="updateAdminGradesDropdown()" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                                <option value="">جميع المراحل</option>
+                                <option value="primary">المرحلة الابتدائية</option>
+                                <option value="preparatory">المرحلة الإعدادية</option>
+                                <option value="secondary">المرحلة الثانوية</option>
+                            </select>
+                        </div>
+                        <div style="flex: 1; min-width: 200px;">
+                            <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">الصف المخصص:</label>
+                            <select id="admin-lesson-grade" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                                <option value="">جميع الصفوف</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">رابط فيديو يوتيوب (Embed URL أو ID):</label>
+                        <input type="text" id="admin-lesson-youtube" placeholder="https://www.youtube.com/embed/..." style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                    </div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <div style="flex: 1; min-width: 200px;">
+                            <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">رابط ملف الملزمة (PDF):</label>
+                            <input type="text" id="admin-lesson-pdf" placeholder="رابط التحميل أو Google Drive" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                        </div>
+                        <div style="flex: 1; min-width: 200px;">
+                            <label style="font-size: 12px; font-weight:700; color:var(--text-muted);">رابط الاختبار التفاعلي:</label>
+                            <input type="text" id="admin-lesson-quiz" placeholder="رابط Google Forms أو الاختبار" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-main);">
+                        </div>
+                    </div>
+                    <button type="submit" class="auth-btn" style="padding:10px;">حفظ وإضافة الحصة</button>
+                </form>
+
+                <div style="margin-top: 20px;">
+                    <h4 style="font-size: 15px; font-weight: 800; margin-bottom: 10px;">الحصص المخزنة في قاعدة البيانات:</h4>
+                    <div style="overflow-x: auto;">
+                        <table style="width:100%; border-collapse: collapse; text-align: right; font-size: 13px;">
+                            <thead>
+                                <tr style="background: var(--border-color);">
+                                    <th style="padding:10px;">الشهر</th>
+                                    <th style="padding:10px;">عنوان الحصة</th>
+                                    <th style="padding:10px;">المرحلة / الصف</th>
+                                    <th style="padding:10px;">الإجراءات</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-lessons-table">
+                                <!-- سيتم ملؤها ديناميكياً -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- تبويب إدارة الطلاب -->
+            <div id="admin-users-mgmt" class="admin-tab-content" style="display: none;">
+                <h3 style="font-size: 16px; font-weight: 800; margin-bottom: 15px; color: var(--primary-glow);">الطلاب المسجلون في المنصة (يمكنك التحكم بفتح الشهور لكل طالب)</h3>
+                <div style="overflow-x: auto;">
+                    <table style="width:100%; border-collapse: collapse; text-align: right; font-size: 13px;">
+                        <thead>
+                            <tr style="background: var(--border-color);">
+                                <th style="padding:10px;">اسم الطالب</th>
+                                <th style="padding:10px;">رقم الهاتف</th>
+                                <th style="padding:10px;">الصف الدراسي</th>
+                                <th style="padding:10px;">التحكم</th>
+                            </tr>
+                        </thead>
+                        <tbody id="admin-users-table">
+                            <!-- سيتم ملؤها ديناميكياً -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- واجهة تسجيل الدخول وإنشاء الحساب المتصلة بقاعدة البيانات -->
+    <div id="auth-page">
+        <div class="auth-card">
+            
+            <!-- نموذج تسجيل الدخول -->
+            <form id="login-form" class="auth-form active" onsubmit="handleLogin(event)">
+                <div class="auth-header">
+                    <h2>تسجيل الدخول للمنصة</h2>
+                    <p>أدخل بيانات حسابك المعتمدة للمتابعة</p>
+                </div>
+
+                <div class="form-group">
+                    <label>رقم الهاتف:</label>
+                    <input type="tel" id="login-phone" required placeholder="010xxxxxxxx">
+                </div>
+                <div class="form-group">
+                    <label>كلمة المرور:</label>
+                    <input type="password" id="login-password" required placeholder="********">
+                </div>
+                <button type="submit" class="auth-btn">دخول</button>
+                
+                <div class="auth-switch-text">
+                    ليس لديك حساب؟ <span onclick="switchAuthTab('signup')">سجل الآن</span>
+                </div>
+            </form>
+
+            <!-- نموذج إنشاء الحساب -->
+            <form id="signup-form" class="auth-form" onsubmit="handleSignup(event)">
+                <div class="auth-header">
+                    <h2>إنشاء حساب جديد</h2>
+                    <p>قم بتسجيل بياناتك للانضمام إلى منصة درسك</p>
+                </div>
+
+                <div class="form-group">
+                    <label>اسم الطالب ثلاثي:</label>
+                    <input type="text" id="signup-name" required placeholder="أدخل اسمك الكامل">
+                </div>
+                <div class="form-group">
+                    <label>رقم الهاتف:</label>
+                    <input type="tel" id="signup-phone" required placeholder="010xxxxxxxx">
+                </div>
+                <div class="form-group">
+                    <label>كلمة المرور:</label>
+                    <input type="password" id="signup-password" required placeholder="أدخل كلمة المرور">
+                </div>
+                <div class="form-group">
+                    <label>المرحلة:</label>
+                    <select id="signup-stage" required onchange="updateGradesDropdown()">
+                        <option value="" disabled selected>اختر المرحلة الدراسية</option>
+                        <option value="primary">المرحلة الابتدائية</option>
+                        <option value="preparatory">المرحلة الإعدادية</option>
+                        <option value="secondary">المرحلة الثانوية</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>الصف:</label>
+                    <select id="signup-grade" required>
+                        <option value="" disabled selected>اختر الصف الدراسي أولاً</option>
+                    </select>
+                </div>
+                <button type="submit" class="auth-btn">تسجيل الحساب</button>
+
+                <div class="auth-switch-text">
+                    لديك حساب بالفعل؟ <span onclick="switchAuthTab('login')">تسجيل الدخول</span>
+                </div>
+            </form>
+
+        </div>
+    </div>
+
+    <!-- الشريط العلوي -->
+    <header>
+        <div class="logo" onclick="backToMain()"><i class="fa-solid fa-graduation-cap"></i> درسك</div>
+        
+        <div class="term-selector">
+            <span id="current-term-text">غير محدد</span>
+            <button class="term-dropdown-btn" onclick="toggleDropdown()">
+                اختيار الترم <i class="fa-solid fa-chevron-down" style="font-size: 11px;"></i>
+            </button>
+            <div class="term-dropdown-menu" id="termDropdownMenu">
+                <div class="term-dropdown-item" onclick="selectTerm(1)">الترم الأول</div>
+                <div class="term-dropdown-item" onclick="selectTerm(2)">الترم الثاني</div>
+            </div>
+        </div>
+
+        <button class="menu-btn gradient-border" onclick="toggleSidebar()">
+            <i class="fa-solid fa-bars"></i>
+        </button>
+    </header>
+
+    <!-- القائمة الجانبية -->
+    <div class="sidebar-overlay" id="sidebar">
+        <button class="close-btn gradient-border" onclick="toggleSidebar()">
+            <i class="fa-solid fa-xmark"></i>
+        </button>
+
+        <div class="search-bar">
+            <input type="text" placeholder="يمكنك البحث عن شهر...">
+            <button>بحث</button>
+        </div>
+
+        <ul class="nav-links">
+            <li><a onclick="scrollToSection('home')">الرئيسية</a></li>
+            <li><a onclick="scrollToSection('months')">الشهور</a></li>
+            <li style="padding-top: 15px;"><button class="logout-btn" onclick="handleLogout()"><i class="fa-solid fa-right-from-bracket"></i> تسجيل الخروج</button></li>
+        </ul>
+
+        <div class="sidebar-footer">
+            <div class="toggle-switch" onclick="toggleTheme()">
+                <i class="fa-solid fa-moon" id="theme-icon" style="color: var(--primary-glow);"></i>
+                <span id="theme-text">غامق</span>
+            </div>
+            <a href="#" style="font-weight:700;">العربية | English</a>
+        </div>
+    </div>
+
+    <!-- المحتوى الرئيسي (الصفحة الرئيسية) -->
+    <div id="main-content">
+        
+        <!-- البانر المتحرك -->
+        <section class="banner-slider" id="home-section">
+            <div class="slider-wrapper" id="slider-wrapper">
+                <div class="slide hero-slide">
+                    <div class="slide-content">
+                        <h1>منصة درسك التعليمية</h1>
+                        <p>تعلم بطريقة تفاعلية ومميزة لجميع المراحل الدراسية</p>
+                        <div class="features-grid">
+                            <div class="feature-box"><i class="fa-regular fa-clock" style="color:var(--primary-glow);"></i> متاح 24 ساعة</div>
+                            <div class="feature-box"><i class="fa-solid fa-book-open" style="color:var(--primary-glow);"></i> مناهج متكامل</div>
+                            <div class="feature-box"><i class="fa-solid fa-bolt" style="color:var(--accent-orange);"></i> شرح تفاعلي</div>
+                        </div>
+                        <a href="https://wa.me/201550879458" class="cta-btn" target="_blank">
+                            اشترك الان <i class="fa-solid fa-rocket"></i>
+                        </a>
+                    </div>
+                </div>
+                <div class="slide" style="background-color: #e2e8f0;">
+                    <div class="slide-content">
+                        <h1>محتوى تعليمي متطور</h1>
+                        <p>أساليب حديثة ومبسطة لجميع المراحل الدراسية</p>
+                        <a href="https://wa.me/201550879458" class="cta-btn" target="_blank">
+                            استكشف المحتوى <i class="fa-solid fa-arrow-left"></i>
+                        </a>
+                    </div>
+                </div>
+                <div class="slide" style="background-color: #cbd5e1;">
+                    <div class="slide-content">
+                        <h1>تفاعل واستمرارية</h1>
+                        <p>تابع دروسك واختبر مستواك أولاً بأول بكل سهولة</p>
+                        <a href="https://wa.me/201550879458" class="cta-btn" target="_blank">
+                            ابدأ الآن <i class="fa-solid fa-star"></i>
+                        </a>
+                    </div>
+                </div>
+            </div>
+
+            <button class="slider-btn prev-btn" onclick="moveSlide(-1)"><i class="fa-solid fa-chevron-right"></i></button>
+            <button class="slider-btn next-btn" onclick="moveSlide(1)"><i class="fa-solid fa-chevron-left"></i></button>
+            
+            <div class="slider-dots">
+                <span class="dot active" onclick="currentSlide(0)"></span>
+                <span class="dot" onclick="currentSlide(1)"></span>
+                <span class="dot" onclick="currentSlide(2)"></span>
+            </div>
+        </section>
+
+        <!-- قسم الشهور -->
+        <section class="section" id="months-section">
+            <div class="section-header">
+                <h2 class="section-title">الشهور</h2>
+                <button class="more-btn">المزيد</button>
+            </div>
+
+            <div id="no-term-message" class="no-term-msg">
+                يرجى اختيار الترم من الشريط العلوي لعرض الشهور الدراسية الخاصة به.
+            </div>
+
+            <div class="scroll-container" id="months-container" style="display: none;">
+                <!-- بطاقات الشهور -->
+                <div class="month-card term-1"><div class="month-img"></div><div class="month-title">شهر 8</div></div>
+                <div class="month-card term-1"><div class="month-img"></div><div class="month-title">شهر 9</div></div>
+                <div class="month-card term-1"><div class="month-img"></div><div class="month-title">شهر 10</div></div>
+                <div class="month-card term-1"><div class="month-img"></div><div class="month-title">شهر 11</div></div>
+                <div class="month-card term-1"><div class="month-img"></div><div class="month-title">شهر 12</div></div>
+                <div class="month-card term-1"><div class="month-img"></div><div class="month-title">شهر 1</div></div>
+                <div class="month-card term-2"><div class="month-img"></div><div class="month-title">شهر 1</div></div>
+                <div class="month-card term-2"><div class="month-img"></div><div class="month-title">شهر 2</div></div>
+                <div class="month-card term-2"><div class="month-img"></div><div class="month-title">شهر 3</div></div>
+                <div class="month-card term-2"><div class="month-img"></div><div class="month-title">شهر 4</div></div>
+                <div class="month-card term-2"><div class="month-img"></div><div class="month-title">شهر 5</div></div>
+            </div>
+        </section>
+
+    </div>
+
+    <!-- صفحة الحصص الخاصة بالشهر -->
+    <div id="lessons-page">
+        <div class="section-header">
+            <button onclick="backToMain()" class="more-btn" style="padding: 6px 15px;"><i class="fa-solid fa-arrow-right"></i> العودة للشهور</button>
+            <h2 class="section-title" id="lessons-page-title">حصص الشهر</h2>
+        </div>
+        <div class="lessons-grid" id="lessons-grid-container">
+            <!-- سيتم جلب الحصص المضافة من لوحة التحكم ديناميكياً هنا -->
+        </div>
+    </div>
+
+    <!-- صفحة تفاصيل الحصة (الفيديو والملزمة والاختبار) -->
+    <div id="lesson-detail-page">
+        <div class="section-header">
+            <button onclick="backToLessons()" class="more-btn" style="padding: 6px 15px;"><i class="fa-solid fa-arrow-right"></i> العودة للحصص</button>
+            <h2 class="section-title" id="lesson-detail-title">تفاصيل الحصة</h2>
+        </div>
+
+        <div class="lesson-container">
+            <!-- بطاقة الفيديو (تظهر فقط إذا وُجد رابط فيديو مضاف من لوحة التحكم لهذه الحصة) -->
+            <div class="video-card" id="lesson-video-card" style="display: none;">
+                <div class="video-frame-wrapper">
+                    <iframe id="lesson-youtube-iframe" src="" allowfullscreen></iframe>
+                </div>
+            </div>
+
+            <!-- بطاقة الملزمة (PDF) (تظهر فقط إذا وُجد رابط) -->
+            <div class="resource-card" id="lesson-pdf-card" style="display: none;">
+                <div class="resource-info">
+                    <div class="resource-icon"><i class="fa-solid fa-file-pdf"></i></div>
+                    <div class="resource-title">
+                        <h3>ملزمة الشرح والتدريبات (PDF)</h3>
+                        <p>قم بتحميل الملزمة أو تصفحها مباشرة</p>
+                    </div>
+                </div>
+                <a id="lesson-pdf-btn" href="#" target="_blank" class="action-link-btn">تحميل الملزمة <i class="fa-solid fa-download"></i></a>
+            </div>
+
+            <!-- بطاقة الاختبار التفاعلي (تظهر فقط إذا وُجد رابط) -->
+            <div class="resource-card" id="lesson-quiz-card" style="display: none;">
+                <div class="resource-info">
+                    <div class="resource-icon" style="color: var(--accent-orange); background: rgba(245, 158, 11, 0.1);"><i class="fa-solid fa-clipboard-question"></i></div>
+                    <div class="resource-title">
+                        <h3>الاختبار التفاعلي على الحصة</h3>
+                        <p>اختبر فهمك وأجب عن الأسئلة المتاحة</p>
+                    </div>
+                </div>
+                <a id="lesson-quiz-btn" href="#" target="_blank" class="action-link-btn" style="background: var(--gradient-btn);">ابدأ الاختبار <i class="fa-solid fa-arrow-left"></i></a>
+            </div>
+        </div>
+    </div>
+
+    <!-- التذييل -->
+    <footer>
+        <div class="footer-logo"><i class="fa-solid fa-graduation-cap"></i> درسك</div>
+        <p class="footer-desc">منصة تعليمية متكاملة تهدف إلى تسهيل العملية التعليمية وتقديم أفضل شرح تفاعلي لجميع الطلاب.</p>
+        
+        <div class="footer-grid">
+            <div class="footer-col">
+                <h4>روابط سريعة</h4>
+                <ul class="footer-links">
+                    <li><a onclick="scrollToSection('home')">الرئيسية</a></li>
+                    <li><a onclick="scrollToSection('months')">الشهور</a></li>
+                </ul>
+            </div>
+            <div class="footer-col">
+                <h4>تحميل التطبيق</h4>
+                <div class="store-buttons">
+                    <div class="store-btn"><i class="fa-brands fa-google-play" style="font-size:16px; color:var(--primary-glow);"></i> Google Play</div>
+                    <div class="store-btn"><i class="fa-brands fa-app-store" style="font-size:16px; color:var(--primary-glow);"></i> App Store</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="copyright">
+            جميع الحقوق محفوظة © منصة درسك التعليمية 2026
+        </div>
+    </footer>
+
+    <!-- شريط التطبيق العائم -->
+    <div class="app-banner">
+        <div class="banner-text">
+            حمّل تطبيق منصة درسك الآن لتجربة تعليمية أسرع وأسهل!
+        </div>
+        <div class="banner-stores">
+            <div class="store-btn"><i class="fa-brands fa-google-play" style="color:var(--primary-glow);"></i> Google Play</div>
+        </div>
+    </div>
+
+    <script>
+        // المتغيرات والوظائف العامة للمنصة
+        let currentSelectedMonth = "";
+
+        function switchAuthTab(tab) {
+            document.querySelectorAll('.auth-form').forEach(f => f.classList.remove('active'));
+            document.getElementById(tab + '-form').classList.add('active');
+        }
+
+        function toggleDropdown() {
+            document.getElementById('termDropdownMenu').classList.toggle('active');
+        }
+
+        function selectTerm(termNum) {
+            document.getElementById('current-term-text').innerText = "الترم " + (termNum === 1 ? "الأول" : "الثاني");
+            document.getElementById('termDropdownMenu').classList.remove('active');
+            
+            document.getElementById('no-term-message').style.display = 'none';
+            document.getElementById('months-container').style.display = 'flex';
+
+            document.querySelectorAll('.month-card').forEach(card => card.style.display = 'none');
+            document.querySelectorAll('.month-card.term-' + termNum).forEach(card => card.style.display = 'block');
+
+            // التحقق من صلاحيات الشهور للطالب الحالي
+            const savedUser = localStorage.getItem('current_logged_user');
+            if (savedUser) {
+                try {
+                    checkStudentMonthsAccess(JSON.parse(savedUser));
+                } catch(e) {}
+            }
+        }
+
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('active');
+        }
+
+        function toggleTheme() {
+            document.body.classList.toggle('dark-mode');
+            const isDark = document.body.classList.contains('dark-mode');
+            document.getElementById('theme-icon').className = isDark ? "fa-solid fa-sun" : "fa-solid fa-moon";
+            document.getElementById('theme-text').innerText = isDark ? "فاتح" : "غامق";
+        }
+
+        function scrollToSection(sectionId) {
+            toggleSidebar();
+            if(sectionId === 'home') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else if(sectionId === 'months') {
+                document.getElementById('months-section').scrollIntoView({ behavior: 'smooth' });
+            }
+        }
+
+        function handleLogout() {
+            localStorage.removeItem('current_logged_user');
+            location.reload();
+        }
+
+        // تحكم السلايدر
+        let currentSlideIndex = 0;
+        const slides = document.querySelectorAll('.slide');
+        const dots = document.querySelectorAll('.dot');
+
+        function showSlide(index) {
+            if (index >= slides.length) currentSlideIndex = 0;
+            if (index < 0) currentSlideIndex = slides.length - 1;
+            document.getElementById('slider-wrapper').style.transform = `translateX(-${currentSlideIndex * 100}%)`;
+            dots.forEach(d => d.classList.remove('active'));
+            dots[currentSlideIndex].classList.add('active');
+        }
+
+        function moveSlide(direction) {
+            currentSlideIndex += direction;
+            showSlide(currentSlideIndex);
+        }
+
+        function currentSlide(index) {
+            currentSlideIndex = index;
+            showSlide(currentSlideIndex);
+        }
+
+        setInterval(() => {
+            currentSlideIndex++;
+            showSlide(currentSlideIndex);
+        }, 5000);
+
+        // ربط الضغط على بطاقات الشهور لعرض الحصص الخاصة بالشهر
+        document.querySelectorAll('.month-card').forEach(card => {
+            card.addEventListener('click', function() {
+                const monthTitle = this.querySelector('.month-title').innerText.trim();
+                currentSelectedMonth = monthTitle;
+                
+                // التحقق مما إذا كان الشهر مفتوحاً للطالب
+                const isLocked = this.classList.contains('locked-card');
+                if (isLocked) {
+                    alert('هذا الشهر مغلق! يرجى الاشتراك عبر الواتساب لفتح المحتوى.');
+                    return;
+                }
+
+                document.getElementById('main-content').style.display = 'none';
+                document.getElementById('lessons-page').style.display = 'block';
+                document.getElementById('lessons-page-title').innerText = "حصص " + monthTitle;
+                
+                // استدعاء دالة جلب الحصص المضافة من قاعدة البيانات الخاصة بهذا الشهر
+                if (typeof window.fetchLessonsFromDB === 'function') {
+                    window.fetchLessonsFromDB(monthTitle);
+                }
+            });
+        });
+
+        function backToMain() {
+            document.getElementById('lessons-page').style.display = 'none';
+            document.getElementById('lesson-detail-page').style.display = 'none';
+            document.getElementById('main-content').style.display = 'block';
+        }
+
+        function backToLessons() {
+            document.getElementById('lesson-detail-page').style.display = 'none';
+            document.getElementById('lessons-page').style.display = 'block';
+        }
+
+        // فتح تفاصيل الحصة وعرض الروابط الخاصة بها حصرياً (بدون فيديو افتراضي)
+        function openLessonDetail(month, title, youtubeUrl, pdfUrl, quizUrl) {
+            document.getElementById('lessons-page').style.display = 'none';
+            document.getElementById('lesson-detail-page').style.display = 'block';
+            document.getElementById('lesson-detail-title').innerText = title + " - " + month;
+
+            // معالجة عرض فيديو اليوتيوب الخاص بالحصة فقط
+            const videoCard = document.getElementById('lesson-video-card');
+            const iframe = document.getElementById('lesson-youtube-iframe');
+            
+            if (youtubeUrl && youtubeUrl.trim() !== "") {
+                let embedLink = youtubeUrl.trim();
+                if (embedLink.includes("watch?v=")) {
+                    embedLink = embedLink.replace("watch?v=", "embed/");
+                } else if (embedLink.includes("youtu.be/")) {
+                    const videoId = embedLink.split("youtu.be/")[1]?.split("?")[0];
+                    embedLink = "https://www.youtube.com/embed/" + videoId;
+                }
+                iframe.src = embedLink;
+                videoCard.style.display = 'block';
+            } else {
+                iframe.src = "";
+                videoCard.style.display = 'none';
+            }
+
+            // معالجة عرض زر الملزمة PDF
+            const pdfCard = document.getElementById('lesson-pdf-card');
+            const pdfBtn = document.getElementById('lesson-pdf-btn');
+            if (pdfUrl && pdfUrl.trim() !== "") {
+                pdfBtn.href = pdfUrl.trim();
+                pdfCard.style.display = 'flex';
+            } else {
+                pdfCard.style.display = 'none';
+            }
+
+            // معالجة عرض زر الاختبار التفاعلي
+            const quizCard = document.getElementById('lesson-quiz-card');
+            const quizBtn = document.getElementById('lesson-quiz-btn');
+            if (quizUrl && quizUrl.trim() !== "") {
+                quizBtn.href = quizUrl.trim();
+                quizCard.style.display = 'flex';
+            } else {
+                quizCard.style.display = 'none';
+            }
+        }
+
+        // تحديث الصفوف الدراسية في نافذة التسجيل
+        function updateGradesDropdown() {
+            const stage = document.getElementById('signup-stage').value;
+            const gradeSelect = document.getElementById('signup-grade');
+            gradeSelect.innerHTML = '<option value="" disabled selected>اختر الصف الدراسي</option>';
+
+            let grades = [];
+            if (stage === 'primary') {
+                grades = [
+                    {val: 'الصف الأول الابتدائي', name: 'الصف الأول الابتدائي'},
+                    {val: 'الصف الثاني الابتدائي', name: 'الصف الثاني الابتدائي'},
+                    {val: 'الصف الثالث الابتدائي', name: 'الصف الثالث الابتدائي'},
+                    {val: 'الصف الرابع الابتدائي', name: 'الصف الرابع الابتدائي'},
+                    {val: 'الصف الخامس الابتدائي', name: 'الصف الخامس الابتدائي'},
+                    {val: 'الصف السادس الابتدائي', name: 'الصف السادس الابتدائي'}
+                ];
+            } else if (stage === 'preparatory') {
+                grades = [
+                    {val: 'الصف الأول الإعدادي', name: 'الصف الأول الإعدادي'},
+                    {val: 'الصف الثاني الإعدادي', name: 'الصف الثاني الإعدادي'},
+                    {val: 'الصف الثالث الإعدادي', name: 'الصف الثالث الإعدادي'}
+                ];
+            } else if (stage === 'secondary') {
+                grades = [
+                    {val: 'الصف الأول الثانوي', name: 'الصف الأول الثانوي'},
+                    {val: 'الصف الثاني الثانوي', name: 'الصف الثاني الثانوي'},
+                    {val: 'الصف الثالث الثانوي', name: 'الصف الثالث الثانوي'}
+                ];
+            }
+
+            grades.forEach(g => {
+                gradeSelect.innerHTML += `<option value="${g.val}">${g.name}</option>`;
+            });
+        }
+
+        // تحديث الصفوف الدراسية في لوحة التحكم
+        function updateAdminGradesDropdown() {
+            const stage = document.getElementById('admin-lesson-stage').value;
+            const gradeSelect = document.getElementById('admin-lesson-grade');
+            gradeSelect.innerHTML = '<option value="">جميع الصفوف</option>';
+
+            let grades = [];
+            if (stage === 'primary') {
+                grades = ['الصف الأول الابتدائي', 'الصف الثاني الابتدائي', 'الصف الثالث الابتدائي', 'الصف الرابع الابتدائي', 'الصف الخامس الابتدائي', 'الصف السادس الابتدائي'];
+            } else if (stage === 'preparatory') {
+                grades = ['الصف الأول الإعدادي', 'الصف الثاني الإعدادي', 'الصف الثالث الإعدادي'];
+            } else if (stage === 'secondary') {
+                grades = ['الصف الأول الثانوي', 'الصف الثاني الثانوي', 'الصف الثالث الثانوي'];
+            }
+
+            grades.forEach(g => {
+                gradeSelect.innerHTML += `<option value="${g}">${g}</option>`;
+            });
+        }
+
+        // التحقق عند تحميل الصفحة مما إذا كان المستخدم مسجلاً مسبقاً
+        window.addEventListener('DOMContentLoaded', () => {
+            const savedUserStr = localStorage.getItem('current_logged_user');
+            if (savedUserStr) {
+                try {
+                    const userData = JSON.parse(savedUserStr);
+                    document.getElementById('auth-page').style.display = 'none';
+                    if (userData.role === 'admin' || userData.phone === '01550879458' || userData.phone === '01000000000') {
+                        document.getElementById('admin-floating-btn').style.display = 'flex';
+                    }
+                } catch(e) {}
+            }
+        });
+    </script>
+</body>
+</html>
